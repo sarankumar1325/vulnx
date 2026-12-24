@@ -39,6 +39,31 @@ from Builder
 	}
 }
 
+// TestDockerfileArgDefaults expands an ARG's default from the ARGs above it, as docker build does: a build argument
+// given for one of them reaches it, and a default using a variable with no value leaves its ARG unset.
+func TestDockerfileArgDefaults(t *testing.T) {
+	const chained = "ARG VERSION=3.20\nARG BASE=alpine:${VERSION}\nFROM ${BASE}\n"
+	for _, c := range []struct {
+		name, dockerfile string
+		args             map[string]string
+		refs, unresolved []string
+	}{
+		{"an ARG above", chained, nil, []string{"alpine:3.20"}, nil},
+		{"a build argument", chained, map[string]string{"VERSION": "3.22"}, []string{"alpine:3.22"}, nil},
+		{"two levels, quoted", "ARG OS=debian\nARG TAG=\"$OS-12\"\nARG BASE=\"registry.example.com/base:$TAG\"\nFROM $BASE\n",
+			nil, []string{"registry.example.com/base:debian-12"}, nil},
+		{"on one line", "ARG VERSION=3.20 BASE=alpine:$VERSION\nFROM $BASE\n", nil, []string{"alpine:3.20"}, nil},
+		{"its own earlier value", "ARG TAG=12\nARG TAG=${TAG}-slim\nFROM debian:$TAG\n", nil, []string{"debian:12-slim"}, nil},
+		{"no value", "ARG REGISTRY\nARG BASE=${REGISTRY}/tools:1\nFROM ${BASE}\n", nil, nil, []string{"${BASE}"}},
+		{"no value after a default", "ARG BASE=alpine:3.20\nARG BASE=alpine:$TARGETARCH\nFROM ${BASE}\n", nil, nil, []string{"${BASE}"}},
+	} {
+		refs, unresolved := dockerfileImages([]byte(c.dockerfile), c.args)
+		if !slices.Equal(refs, c.refs) || !slices.Equal(unresolved, c.unresolved) {
+			t.Errorf("%s: refs %q unresolved %q, want %q and %q", c.name, refs, unresolved, c.refs, c.unresolved)
+		}
+	}
+}
+
 // TestComposeImages reads services' images, with ${VAR:-default} resolved and a service built here left out.
 func TestComposeImages(t *testing.T) {
 	refs, unresolved, err := composeImages([]byte(`services:

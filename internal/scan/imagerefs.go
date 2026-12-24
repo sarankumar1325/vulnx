@@ -200,9 +200,9 @@ func dockerfileLines(raw []byte) []string {
 
 // dockerfileImages reads the images a Dockerfile's FROM lines name: a build stage's name is not an image, scratch
 // is none, and an ARG's value fills a variable: the build argument given for it (args, from a Compose service that
-// builds the Dockerfile), else its default. Only an ARG before the first FROM is one a FROM can use: one inside a
-// stage is that stage's. A build argument the Dockerfile does not declare with ARG is not used, as docker build
-// does not.
+// builds the Dockerfile), else its default, which may use the ARGs above it. Only an ARG before the first FROM is one
+// a FROM can use: one inside a stage is that stage's. A build argument the Dockerfile does not declare with ARG is
+// not used, as docker build does not.
 func dockerfileImages(raw []byte, args map[string]string) (refs, unresolved []string) {
 	vars := map[string]string{} // the global ARGs
 	stages := map[string]bool{}
@@ -225,7 +225,12 @@ func dockerfileImages(raw []byte, args map[string]string) (refs, unresolved []st
 				if v, given := args[name]; given {
 					vars[name] = v
 				} else if ok {
-					vars[name] = strings.Trim(value, `"'`)
+					// a default may use the ARGs above it; one using a variable with no value leaves NAME unset
+					if value, ok := expandImageVars(strings.Trim(value, `"'`), vars); ok {
+						vars[name] = value
+					} else {
+						delete(vars, name)
+					}
 				}
 			}
 		case "FROM":
